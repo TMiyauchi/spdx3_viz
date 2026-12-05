@@ -15,7 +15,7 @@ let latestParseReqId = 0;
 
 /* Cancellation handles, module-scoped like the worker so Alpine never proxies
    them (calling a platform object's methods through a reactive proxy throws).
-   downloadAbort cancels an in-flight sample download; loadSession invalidates
+   downloadAbort cancels an in-flight download; loadSession invalidates
    the pending FileReader continuations of a canceled drop. */
 let downloadAbort = null;
 let loadSession = 0;
@@ -176,10 +176,55 @@ export const loadingMixin = {
       /* demos just won't show if the manifest is missing */
     }
   },
-  // Startup: a share link in the URL auto-loads its sample, then _applyDeepLink
-  // restores the view/element once parsing completes.
-  _maybeLoadFromUrl() {
-    this._followShareHash();
+  // An explicit SBOM URL takes precedence over the sample in a share hash.
+  _maybeLoadFromUrl(search, sampleManifest = Promise.resolve()) {
+    const source = new URLSearchParams(search).get('url');
+    if (source === null) return sampleManifest.then(() => this._followShareHash());
+    if (this.parsing || this.dataLoaded) return;
+    const url = URL.canParse(source) ? new URL(source) : null;
+    if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+      this.parseError = 'Provide an absolute HTTP(S) URL without embedded credentials.';
+      return;
+    }
+    return this._loadFromRemoteUrl(url);
+  },
+
+  async _loadFromRemoteUrl(url) {
+    const path = url.href;
+    let name = url.pathname.split('/').pop() || 'SBOM';
+    try {
+      name = decodeURIComponent(name);
+    } catch {
+      // Keep the original filename if the URL contains malformed escapes.
+    }
+    this._beginParseSession();
+    this._pendingDeepLink = null;
+    this.progressPhase = 'Downloading…';
+    this.progressDetail = name;
+    this._startStartupRamp();
+    const controller = new AbortController();
+    downloadAbort = controller;
+    try {
+      const loaded = await this._downloadFiles(
+        [{ name, path }],
+        (fraction, received, total) =>
+          this._onDownloadProgress({ name }, fraction, received, total),
+        controller.signal,
+        true
+      );
+      if (downloadAbort !== controller) return;
+      this.loadedFiles = loaded;
+      this.loadedSampleId = null;
+      this.rebuildFromLoadedFiles();
+    } catch (err) {
+      if (downloadAbort !== controller) return;
+      this._stopStartupRamp();
+      this.parsing = false;
+      this.progressEta = null;
+      this.parseError = `Could not download ${name}: ${err.message}. Check the URL and the server's CORS settings.`;
+    } finally {
+      if (downloadAbort === controller) downloadAbort = null;
+    }
   },
   // Applies the current location.hash: loads its sample if needed, or restores
   // the spot when that sample is already open. Used on startup and when the
@@ -303,7 +348,7 @@ export const loadingMixin = {
     }
   },
 
-  // Downloads a batch of sample files concurrently and returns them tagged, in
+  // Downloads a batch of files concurrently and returns them tagged, in
   // the order given. Serial fetches cost one round trip each, which the
   // multi-file samples (six for zephyr-experimental, three for linux) paid in
   // full before the parse could start. Samples list a handful of files at most,
@@ -313,7 +358,7 @@ export const loadingMixin = {
   // the per-file fractions because overlapping requests have no "file 2 of 3"
   // position to report. A rejected fetch rejects the batch, which is what both
   // callers already treat as a failed load.
-  async _downloadFiles(entries, onFraction, signal) {
+  async _downloadFiles(entries, onFraction, signal, remote = false) {
     const fractions = new Array(entries.length).fill(0);
     const bytesIn = new Array(entries.length).fill(0);
     const bytesOf = new Array(entries.length).fill(0);
@@ -326,18 +371,22 @@ export const loadingMixin = {
     };
     return Promise.all(
       entries.map(async ({ name, path, expectedSize }, i) => {
-        const res = await fetch(path, { signal });
+        const res = await fetch(
+          path,
+          remote ? { signal, credentials: 'omit', referrerPolicy: 'no-referrer' } : { signal }
+        );
         if (!res.ok) throw new Error(`${name} (HTTP ${res.status})`);
         const result = await this._readResponseWithProgress(
           res,
           (f, received, total) => advance(i, f, received, total),
           expectedSize
         );
-        return tagLoadedFile(
-          typeof result === 'string'
-            ? { name, text: result, src: path }
-            : { name, blob: result, src: path, size: result.size }
-        );
+        const source = remote ? { remoteUrl: path } : { src: path };
+        return tagLoadedFile({
+          name,
+          ...source,
+          ...(typeof result === 'string' ? { text: result } : { blob: result, size: result.size })
+        });
       })
     );
   },
@@ -457,7 +506,11 @@ export const loadingMixin = {
   // re-parses. An empty set means everything was removed, which is the same
   // state as never having loaded anything.
   applyLoadedFiles(files) {
+    const hadRemoteFile = this.loadedFiles.some((f) => f.remoteUrl);
     this.loadedFiles = files;
+    if (hadRemoteFile && !files.some((f) => f.remoteUrl)) {
+      history.replaceState(history.state, '', this._navBaseUrl());
+    }
     this._recomputeLoadedSampleId();
     if (files.length === 0) {
       this.dataLoaded = false;

@@ -26,6 +26,10 @@ export const CHANGELOG = [
         text: 'BASIL example design SBOM sample.'
       },
       {
+        tag: 'Added',
+        text: 'Open remote SBOMs from a URL query parameter.'
+      },
+      {
         tag: 'Improved',
         text: 'Zephyr sample carries VEX statements and fuller NTIA fields.'
       },

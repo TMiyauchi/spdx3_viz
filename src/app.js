@@ -79,7 +79,7 @@ const lifecycleMixin = {
         this.togglePalette();
       }
     });
-    this.loadSampleManifest().then(() => this._maybeLoadFromUrl());
+    this._maybeLoadFromUrl(location.search, this.loadSampleManifest());
   }
 };
 

@@ -246,10 +246,9 @@ export const navigationMixin = {
   _initNavHistory() {
     const state = this._navSnapshot();
     this._lastNavKey = JSON.stringify(state);
-    // Push (not replace) so the pre-load landing entry survives underneath as
-    // the previous history state; browser Back then returns to the home screen
-    // (handled by the null-state branch of the popstate listener).
-    this._writeHistory(state, 'push');
+    // A URL load arrived as a document link, so Back should return to the
+    // referring page. For files picked on the landing page, keep that entry.
+    this._writeHistory(state, this.loadedFiles.some((f) => f.remoteUrl) ? 'replace' : 'push');
   },
   _scheduleNavPush() {
     if (!this.dataLoaded || this._navPushQueued) return;
@@ -273,11 +272,20 @@ export const navigationMixin = {
     else history.replaceState(state, '', url);
   },
 
-  // URL for a history entry. Sample-loaded sessions get a share hash so the
-  // address bar is always a link to the current spot; anything else (dropped
-  // files can't be re-fetched) gets a hashless URL.
+  _navBaseUrl() {
+    const params = new URLSearchParams(location.search);
+    if (!params.has('url') || this.loadedFiles.some((f) => f.remoteUrl)) {
+      return location.pathname + location.search;
+    }
+    params.delete('url');
+    const query = params.toString();
+    return query ? `${location.pathname}?${query}` : location.pathname;
+  },
+
+  // Sample-loaded sessions get a share hash for the current spot. Remote
+  // files keep their startup URL so reloading can fetch the document again.
   _navUrl(state) {
-    const base = location.pathname + location.search;
+    const base = this._navBaseUrl();
     if (!this.loadedSampleId) return base;
     const hash = buildShareHash({
       sample: this.loadedSampleId,
@@ -536,7 +544,7 @@ export const navigationMixin = {
     this.loadedSampleId = null;
     this._pendingDeepLink = null;
     this._lastWrittenHash = '';
-    history.replaceState(null, '', location.pathname + location.search);
+    history.replaceState(null, '', this._navBaseUrl());
     this.currentView = 'dashboard';
     this.detailElement = null;
     this.expandedPkg = null;

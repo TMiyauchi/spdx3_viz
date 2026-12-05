@@ -52,6 +52,7 @@ function makeApp(overrides = {}) {
     filteredRequirements: [],
     filteredSupplyChain: [],
     dataLoaded: true,
+    loadedFiles: [],
     loadedSampleId: 'functional-safety',
     samples: [
       { id: 'functional-safety', files: [] },
@@ -87,6 +88,21 @@ function makeApp(overrides = {}) {
   };
   return app;
 }
+
+test('navigation retains the SBOM URL only while the remote file is open', () => {
+  const { location } = globalThis;
+  const oldSearch = location.search;
+  const remoteUrl = 'https://example.com/sbom.jsonld';
+  location.search = `?theme=dark&url=${encodeURIComponent(remoteUrl)}`;
+  try {
+    const app = makeApp({ loadedSampleId: null, loadedFiles: [{ remoteUrl }] });
+    assert.equal(app._navUrl({}), `/${location.search}`);
+    app.loadedFiles = [{ name: 'local.jsonld' }];
+    assert.equal(app._navUrl({}), '/?theme=dark');
+  } finally {
+    location.search = oldSearch;
+  }
+});
 
 test('navigateToRequirement opens the kind chip that owns the card', () => {
   const app = makeApp({

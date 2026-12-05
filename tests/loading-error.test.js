@@ -17,6 +17,66 @@ function harness(overrides = {}) {
   });
 }
 
+test('startup loads an encoded SPDX URL through the normal parser', async (t) => {
+  const url = 'https://example.com/reports/my%20sbom.jsonld?token=a+b&format=jsonld';
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, url);
+    assert.equal(options.credentials, 'omit');
+    return new Response('{}');
+  });
+  const app = harness({
+    _startStartupRamp() {},
+    _followShareHash() {
+      assert.fail('the startup URL takes precedence over a sample hash');
+    },
+    rebuildFromLoadedFiles: t.mock.fn()
+  });
+
+  let finishManifest;
+  const sampleManifest = new Promise((resolve) => (finishManifest = resolve));
+  const load = app._maybeLoadFromUrl(`?url=${encodeURIComponent(url)}`, sampleManifest);
+  assert.equal(globalThis.fetch.mock.callCount(), 1, 'starts without waiting for the manifest');
+  finishManifest();
+  await load;
+
+  assert.equal(app.rebuildFromLoadedFiles.mock.callCount(), 1);
+  assert.equal(app.loadedFiles[0].name, 'my sbom.jsonld');
+  assert.equal(app.loadedFiles[0].text, '{}');
+  assert.equal(app.loadedSampleId, null);
+  assert.equal(app.dataLoaded, false);
+});
+
+test('startup rejects an unsupported URL and reports HTTP errors on the landing screen', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+  const app = harness({ _startStartupRamp() {} });
+
+  await app._maybeLoadFromUrl('?url=file%3A%2F%2F%2Fsbom.jsonld');
+  assert.match(app.parseError, /HTTP\(S\)/);
+  assert.equal(fetch.mock.callCount(), 0);
+
+  await app._maybeLoadFromUrl('?url=https%3A%2F%2Fexample.com%2Fsbom.jsonld');
+  assert.match(app.parseError, /HTTP 404/);
+  assert.equal(app.parsing, false);
+  assert.deepEqual(app.loadedFiles, []);
+});
+
+test('canceling a URL load aborts fetch and leaves the landing screen usable', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', (_, { signal }) => {
+    return new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  });
+  const app = harness({ _startStartupRamp() {} });
+
+  const load = app._maybeLoadFromUrl('?url=https%3A%2F%2Fexample.com%2Fsbom.jsonld');
+  app.cancelParse();
+  await load;
+
+  assert.equal(fetch.mock.calls[0].arguments[1].signal.aborted, true);
+  assert.equal(app.parsing, false);
+  assert.equal(app.parseError, '');
+});
+
 test('_onParseError', async (t) => {
   await t.test('a failed first load returns to the landing screen', () => {
     const app = harness({

@@ -6,7 +6,7 @@ builds, agents, etc. as an interactive graph.
 
 ## Features
 
-- Load SPDX 3 files from your computer, or start with one of the bundled samples.
+- Load SPDX 3 files from your computer, a URL, or a bundled sample.
 - Combine several SBOM files into one model, with cross-document references resolved automatically.
 - Search across the SBOM, browse dedicated views for each kind of element, inspect the raw JSON-LD,
   or explore relationships as an interactive graph.
@@ -29,9 +29,18 @@ Open the [hosted visualizer](https://kartben.github.io/spdx3_viz/), then drop on
 `.jsonld` files onto the page. You can also use the file picker or open a bundled sample. Adding
 several files is useful when an SBOM is split across source, build, and output documents.
 
-Everything needed to parse and explore your SBOM runs in the browser. The app only makes external
-requests when you choose a bundled sample or when it looks up optional public metadata, such as SPDX
-license text or a CVE record.
+To open an SBOM from another web app, add the file's absolute HTTP(S) URL as the `url` query
+parameter. Use `URLSearchParams` to encode the file URL, including any query parameters it contains.
+
+```js
+const viewer = new URL('https://kartben.github.io/spdx3_viz/');
+viewer.searchParams.set('url', 'https://example.com/sboms/app.spdx.jsonld');
+// Use viewer.href as the link target.
+```
+
+The viewer fetches one SPDX 3 JSON-LD file directly in the browser without credentials. A
+cross-origin file host must allow the viewer's origin through CORS. Use an HTTPS file URL with the
+hosted viewer to avoid mixed-content blocking. Parsing runs in the browser.
 
 ## Run locally
 
